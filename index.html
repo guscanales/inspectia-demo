@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InspectIA: find damaged body parts in a car photo</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --ink: #1c1d1f; --muted: #6b6e73; --line: #e3e1dc;
+    --accent: #1f5fbf; --bad: #b4321f; --bad-bg: #fbeae6; --ok: #2f6b3a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141516; --card: #1d1e20; --ink: #ecebe8; --muted: #9a9ca0; --line: #2e3033;
+            --accent: #6b9cf0; --bad: #f08a76; --bad-bg: #3a221d; --ok: #8fc79a; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 40px 20px 60px; }
+  h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 0 0 28px; max-width: 640px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  label.drop { display: grid; place-items: center; min-height: 260px; border: 1.5px dashed var(--line);
+               border-radius: 10px; cursor: pointer; overflow: hidden; color: var(--muted); text-align: center; }
+  label.drop.over { border-color: var(--accent); }
+  label.drop img { width: 100%; height: 100%; max-height: 360px; object-fit: contain; display: block; }
+  input[type=file] { display: none; }
+  .field { margin-top: 16px; }
+  .field span { display: block; font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+  select, button { font: inherit; width: 100%; padding: 10px 12px; border-radius: 8px; }
+  select { border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+  button { margin-top: 16px; border: 0; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .status { color: var(--muted); font-size: 14px; min-height: 21px; margin: 0 0 12px; }
+  .summary { font-size: 18px; font-weight: 600; margin: 0 0 14px; }
+  ul.parts { list-style: none; margin: 0; padding: 0; }
+  ul.parts li { display: flex; justify-content: space-between; gap: 12px; padding: 9px 10px;
+                border-top: 1px solid var(--line); font-size: 15px; }
+  ul.parts li.bad { background: var(--bad-bg); border-radius: 6px; border-top-color: transparent; }
+  ul.parts small { color: var(--muted); display: block; font-size: 12px; }
+  .tag { font-size: 13px; font-weight: 600; white-space: nowrap; color: var(--ok); }
+  li.bad .tag { color: var(--bad); }
+  .empty { color: var(--muted); }
+  footer { margin-top: 28px; color: var(--muted); font-size: 13px; max-width: 640px; }
+  footer a, .credits a { color: inherit; }
+  .examples { margin-top: 20px; }
+  .examples > span { display: block; font-size: 14px; color: var(--muted); margin-bottom: 8px; }
+  .thumbs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  @media (max-width: 760px) { .thumbs { grid-template-columns: repeat(3, 1fr); } }
+  .thumbs button { margin: 0; padding: 0; border: 2px solid transparent; border-radius: 6px; overflow: hidden;
+                   background: none; aspect-ratio: 4 / 3; }
+  .thumbs button:hover, .thumbs button:focus-visible { border-color: var(--accent); }
+  .thumbs img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .credits { margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .shot { position: relative; margin: 0 0 14px; line-height: 0; border-radius: 8px; overflow: hidden; }
+  .shot img { width: 100%; display: block; }
+  .box { position: absolute; border: 3px solid var(--c); border-radius: 3px;
+         box-shadow: 0 0 0 1px rgba(0,0,0,.45); }
+  .box b { position: absolute; left: -3px; top: -3px; transform: translateY(-100%); background: var(--c);
+           color: #fff; font: 600 12px/1.4 ui-sans-serif, system-ui, sans-serif; padding: 1px 6px;
+           border-radius: 3px 3px 0 0; white-space: nowrap; }
+  .box.low b { transform: none; top: auto; bottom: -3px; border-radius: 0 0 3px 3px; transform: translateY(100%); }
+  .toggle { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); margin: -4px 0 12px; }
+  .toggle input { width: auto; margin: 0; }
+  .shot.nobox .box { display: none; }
+  .locked { pointer-events: none; opacity: .55; transition: opacity .2s; }
+  .loading { display: grid; gap: 14px; }
+  .scan { position: relative; line-height: 0; border-radius: 8px; overflow: hidden; }
+  .scan img { width: 100%; display: block; filter: saturate(.6) brightness(.85); }
+  .scan::after { content: ""; position: absolute; left: 0; right: 0; height: 22%; top: -22%;
+                 background: linear-gradient(to bottom, transparent, rgba(107,156,240,.45), transparent);
+                 border-bottom: 2px solid var(--accent); animation: sweep 2.4s ease-in-out infinite; }
+  @keyframes sweep { to { top: 100%; } }
+  .progress { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  .spin { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--line);
+          border-top-color: var(--accent); animation: rot .8s linear infinite; flex: none; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+  .note { font-size: 13px; color: var(--muted); background: var(--bg); border: 1px solid var(--line);
+          border-radius: 8px; padding: 10px 12px; margin: 0; }
+  @media (prefers-reduced-motion: reduce) { .scan::after, .spin { animation: none; } }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); margin-right: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>InspectIA</h1>
+  <p class="lede">Upload a photo of a damaged car and pick the angle it was taken from.
+    The model checks every body part visible from that angle, flags the damaged ones and draws a box
+    around the damage on each.</p>
+
+  <div class="grid">
+    <section class="card" id="inputs">
+      <label class="drop" id="drop">
+        <span id="dropText">Drop a photo here or click to choose one</span>
+        <img id="preview" alt="Selected photo" hidden>
+        <input type="file" id="file" accept="image/jpeg,image/png,image/webp">
+      </label>
+      <div class="field">
+        <span>Camera angle</span>
+        <select id="angle"><option>Loading…</option></select>
+      </div>
+      <button id="go" disabled>Inspect</button>
+      <div class="examples">
+        <span>Or try an example</span>
+        <div class="thumbs" id="thumbs"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <p class="status" id="status">Checking that the model is online…</p>
+      <div id="result"><p class="empty">Results show up here.</p></div>
+    </section>
+  </div>
+
+  <footer>Photos are processed once and not stored. Covers 30 common exterior body parts.
+    Hidden damage, mechanical parts and labor are out of scope, and it is not a replacement
+    for an adjuster's inspection. <a href="https://huggingface.co/guscanales/inspectia" target="_blank" rel="noopener">About InspectIA and results</a>.
+    <div class="credits" id="credits"></div></footer>
+</main>
+
+<script>
+const API = "https://inspectia-api.dev-lab.cl";
+const $ = (id) => document.getElementById(id);
+const WM = "https://thumb.wikimedia.org/wikipedia/commons/thumb/";
+const EXAMPLES = [
+  { src: WM + "0/03/2007_Chevrolet_HHR_involved_in_crash.jpg/1280px-2007_Chevrolet_HHR_involved_in_crash.jpg", angle: "Front right corner (3/4)",
+    author: "Crazytales", license: "CC0", page: "https://commons.wikimedia.org/wiki/File:2007_Chevrolet_HHR_involved_in_crash.jpg" },
+  { src: WM + "c/ca/Crashed_Porsche_911_%28997%29_front.jpg/1280px-Crashed_Porsche_911_%28997%29_front.jpg", angle: "Front left corner (3/4)",
+    author: "M 93", license: "CC BY-SA 3.0", lic: "https://creativecommons.org/licenses/by-sa/3.0/", page: "https://commons.wikimedia.org/wiki/File:Crashed_Porsche_911_(997)_front.jpg" },
+  { src: WM + "f/fe/Hyundai_Elantra_Accident.jpg/1280px-Hyundai_Elantra_Accident.jpg", angle: "Front right corner (3/4)",
+    author: "Ryanandlenny", license: "CC BY 3.0", lic: "https://creativecommons.org/licenses/by/3.0/", page: "https://commons.wikimedia.org/wiki/File:Hyundai_Elantra_Accident.jpg" },
+  { src: WM + "5/5f/Damaged_Suzuki_Reno.jpg/1280px-Damaged_Suzuki_Reno.jpg", angle: "Right rear quarter",
+    author: "Pujanak", license: "Public domain", page: "https://commons.wikimedia.org/wiki/File:Damaged_Suzuki_Reno.jpg" },
+  { src: WM + "7/76/90e_Avenue%2C_LaSalle_-_10.jpg/1280px-90e_Avenue%2C_LaSalle_-_10.jpg", angle: "Right rear quarter",
+    author: "Jeangagnon", license: "CC BY-SA 4.0", lic: "https://creativecommons.org/licenses/by-sa/4.0/", page: "https://commons.wikimedia.org/wiki/File:90e_Avenue,_LaSalle_-_10.jpg" },
+];
+let photo = null;
+let busy = false;
+
+function setStatus(t) { $("status").textContent = t; }
+function ready() { $("go").disabled = busy || !photo || !$("angle").value; }
+
+let tick = null;
+function startLoading() {
+  busy = true;
+  ready();
+  $("inputs").classList.add("locked");
+  $("inputs").setAttribute("aria-busy", "true");
+  const t0 = Date.now();
+  $("result").innerHTML =
+    `<div class="loading"><div class="scan"><img src="${photo}" alt=""></div>` +
+    `<div class="progress" role="status"><span class="spin"></span><span id="phase">Checking each body part…</span></div>` +
+    `<p class="note">This free demo runs on a shared CPU, so one photo takes about 30 to 60 seconds. ` +
+    `On a GPU, as in production, the same check takes a few seconds per photo. Please keep this page open; ` +
+    `pressing Inspect again won't make it faster.</p></div>`;
+  const step = () => {
+    const s = Math.round((Date.now() - t0) / 1000);
+    $("go").textContent = `Inspecting… ${s} s`;
+    const ph = $("phase");
+    if (ph) ph.textContent = s < 8 ? "Checking each body part…" : "Drawing a box around each damaged part…";
+  };
+  step();
+  tick = setInterval(step, 1000);
+}
+function stopLoading() {
+  clearInterval(tick);
+  busy = false;
+  $("go").textContent = "Inspect";
+  $("inputs").classList.remove("locked");
+  $("inputs").removeAttribute("aria-busy");
+  ready();
+}
+
+async function init() {
+  try {
+    const a = await (await fetch(API + "/angles")).json();
+    $("angle").innerHTML = a.angles.map((x) => `<option>${x}</option>`).join("");
+    const h = await fetch(API + "/health");
+    setStatus(h.ok ? "Model online." : "The model is offline right now. Try again later.");
+  } catch {
+    $("angle").innerHTML = "<option value=''>Unavailable</option>";
+    setStatus("The model is offline right now. Try again later.");
+  }
+  ready();
+}
+
+function showExamples() {
+  $("thumbs").innerHTML = EXAMPLES.map((e, i) =>
+    `<button type="button" data-i="${i}" aria-label="Example ${i + 1}: ${e.angle}"><img src="${e.src}" alt="" loading="lazy"></button>`).join("");
+  $("thumbs").addEventListener("click", async (ev) => {
+    const b = ev.target.closest("button");
+    if (!b || busy) return;
+    const e = EXAMPLES[b.dataset.i];
+    setStatus("Loading example…");
+    try {
+      const blob = await (await fetch(e.src)).blob();
+      if ([...$("angle").options].some((o) => o.value === e.angle)) $("angle").value = e.angle;
+      pick(blob);
+      setStatus("Example loaded with its camera angle. Press Inspect.");
+    } catch { setStatus("Could not load that example."); }
+  });
+  $("credits").innerHTML = "Example photos from Wikimedia Commons, resized: " + EXAMPLES.map((e, i) =>
+    `<a href="${e.page}" target="_blank" rel="noopener">${i + 1}</a> by ${e.author}, ` +
+    (e.lic ? `<a href="${e.lic}" target="_blank" rel="noopener">${e.license}</a>` : e.license)).join("; ") + ".";
+}
+
+function pick(file) {
+  if (!file || busy) return;
+  if (file.size > 10 * 1024 * 1024) { setStatus("Photo must be under 10 MB."); return; }
+  const r = new FileReader();
+  r.onload = () => {
+    photo = r.result;
+    $("preview").src = photo;
+    $("preview").hidden = false;
+    $("dropText").hidden = true;
+    ready();
+  };
+  r.readAsDataURL(file);
+}
+
+$("file").addEventListener("change", (e) => pick(e.target.files[0]));
+$("angle").addEventListener("change", ready);
+const drop = $("drop");
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); pick(e.dataTransfer.files[0]); });
+
+const COLORS = ["#d64545", "#e08a1e", "#7a4fd6", "#1f8f8a", "#c2408c", "#3d6fd1"];
+
+function shot(boxes) {
+  const html = boxes.map((b, i) => {
+    const [y1, x1, y2, x2] = b.box_2d.map((v) => v / 10);
+    return `<div class="box${y1 < 6 ? " low" : ""}" style="--c:${COLORS[i % COLORS.length]};top:${y1}%;left:${x1}%;` +
+      `width:${x2 - x1}%;height:${y2 - y1}%"><b>${esc(b.part)}</b></div>`;
+  }).join("");
+  return `<div class="shot" id="shot"><img src="${photo}" alt="Inspected photo with damage boxes">${html}</div>` +
+    (boxes.length ? `<label class="toggle"><input type="checkbox" id="showBoxes" checked> Show damage boxes</label>` : "");
+}
+
+function esc(s) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+$("go").addEventListener("click", async () => {
+  if (busy) return;
+  startLoading();
+  setStatus("Inspecting…");
+  try {
+    const r = await fetch(API + "/inspect", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ image: photo, angle: $("angle").value }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Something went wrong.");
+    const bad = d.parts.filter((p) => p.damaged);
+    const parts = [...bad, ...d.parts.filter((p) => !p.damaged)];
+    const boxes = d.boxes || [];
+    const color = Object.fromEntries(boxes.map((b, i) => [b.repair_order_name, COLORS[i % COLORS.length]]));
+    $("result").innerHTML =
+      `<p class="summary">${bad.length ? `${bad.length} damaged part${bad.length > 1 ? "s" : ""}` : "No damage found"}</p>` +
+      (bad.length ? shot(boxes) : "") +
+      `<ul class="parts">${parts.map((p) => `<li class="${p.damaged ? "bad" : ""}"><div>` +
+        (color[p.repair_order_name] ? `<span class="dot" style="--c:${color[p.repair_order_name]}"></span>` : "") +
+        `${esc(p.part)}<small>${esc(p.repair_order_name)}</small></div>` +
+        `<span class="tag">${p.damaged ? "Damaged" : "No damage seen"}</span></li>`).join("")}</ul>`;
+    const t = $("showBoxes");
+    if (t) t.addEventListener("change", () => $("shot").classList.toggle("nobox", !t.checked));
+    setStatus(`Checked ${d.parts.length} parts in ${Math.round(d.seconds)} s.`);
+  } catch (e) {
+    $("result").innerHTML = `<p class="empty">No result.</p>`;
+    setStatus(e.message);
+  }
+  stopLoading();
+});
+
+showExamples();
+init();
+</script>
+</body>
+</html>
